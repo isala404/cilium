@@ -22,6 +22,9 @@ import (
 	"github.com/cilium/cilium/pkg/lock"
 	"github.com/cilium/cilium/pkg/logging/logfields"
 	"github.com/cilium/cilium/pkg/maglev"
+	"github.com/cilium/cilium/pkg/maps/registry"
+	"github.com/cilium/cilium/pkg/maps/scaletozero"
+	"github.com/cilium/cilium/pkg/maps/scaletozero/fake"
 	"github.com/cilium/cilium/pkg/testutils"
 	"github.com/cilium/cilium/pkg/u8proto"
 )
@@ -61,6 +64,25 @@ func newLBMaps(p lbmapsParams) bpf.MapOut[LBMaps] {
 	r := &BPFLBMaps{Log: p.Log, Pinned: pinned, Cfg: p.Config, ExtCfg: p.ExtConfig, MaglevCfg: p.MaglevConfig}
 	p.Lifecycle.Append(r)
 	return bpf.NewMapOut(LBMaps(r))
+}
+
+type scaleToZeroMapParams struct {
+	cell.In
+
+	Log        *slog.Logger
+	Lifecycle  cell.Lifecycle
+	TestConfig *loadbalancer.TestConfig `optional:"true"`
+	Registry   *registry.MapRegistry    `optional:"true"`
+}
+
+func newScaleToZeroMap(p scaleToZeroMapParams) (bpf.MapOut[scaletozero.Map], error) {
+	if p.TestConfig != nil {
+		return bpf.NewMapOut(scaletozero.Map(fake.NewFakeScaleToZeroMap())), nil
+	}
+	if p.Registry == nil {
+		return bpf.MapOut[scaletozero.Map]{}, errors.New("no BPF map registry to create the scale-to-zero map from")
+	}
+	return bpf.NewMapOut(scaletozero.NewMap(p.Lifecycle, p.Log, p.Registry)), nil
 }
 
 type serviceMaps interface {

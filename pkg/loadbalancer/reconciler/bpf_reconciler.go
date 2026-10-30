@@ -34,6 +34,7 @@ import (
 	"github.com/cilium/cilium/pkg/lock"
 	"github.com/cilium/cilium/pkg/logging/logfields"
 	"github.com/cilium/cilium/pkg/maglev"
+	"github.com/cilium/cilium/pkg/maps/scaletozero"
 	"github.com/cilium/cilium/pkg/promise"
 	"github.com/cilium/cilium/pkg/time"
 	"github.com/cilium/cilium/pkg/u8proto"
@@ -109,11 +110,12 @@ func newBPFReconciler(p reconciler.Params, jobs job.Registry, health cell.Health
 }
 
 type BPFOps struct {
-	LBMaps    maps.LBMaps
-	log       rateLimitingLogger
-	db        *statedb.DB
-	nodeAddrs statedb.Table[tables.NodeAddress]
-	frontends statedb.Table[*loadbalancer.Frontend]
+	LBMaps         maps.LBMaps
+	scaleToZeroMap scaletozero.Map
+	log            rateLimitingLogger
+	db             *statedb.DB
+	nodeAddrs      statedb.Table[tables.NodeAddress]
+	frontends      statedb.Table[*loadbalancer.Frontend]
 
 	cfg           loadbalancer.Config
 	extCfg        loadbalancer.ExternalConfig
@@ -239,6 +241,7 @@ type bpfOpsParams struct {
 	Config         loadbalancer.Config
 	ExternalConfig loadbalancer.ExternalConfig
 	LBMaps         maps.LBMaps
+	ScaleToZeroMap scaletozero.Map
 	Maglev         *maglev.Maglev
 	DB             *statedb.DB
 	NodeAddresses  statedb.Table[tables.NodeAddress]
@@ -254,15 +257,16 @@ const (
 
 func newBPFOps(p bpfOpsParams) *BPFOps {
 	ops := &BPFOps{
-		cfg:       p.Config,
-		extCfg:    p.ExternalConfig,
-		maglev:    p.Maglev,
-		log:       newRateLimitingLogger(p.Log),
-		LBMaps:    p.LBMaps,
-		db:        p.DB,
-		nodeAddrs: p.NodeAddresses,
-		frontends: p.Frontends,
-		metrics:   p.Metrics,
+		cfg:            p.Config,
+		extCfg:         p.ExternalConfig,
+		maglev:         p.Maglev,
+		log:            newRateLimitingLogger(p.Log),
+		LBMaps:         p.LBMaps,
+		scaleToZeroMap: p.ScaleToZeroMap,
+		db:             p.DB,
+		nodeAddrs:      p.NodeAddresses,
+		frontends:      p.Frontends,
+		metrics:        p.Metrics,
 	}
 	ops.setLastUpdatedAt()
 
@@ -305,6 +309,7 @@ func (ops *BPFOps) ResetAndRestore() (err error) {
 
 	ops.backendStates = map[loadbalancer.L3n4Addr]backendState{}
 	ops.frontendStates = map[loadbalancer.L3n4Addr]*frontendState{}
+	ops.scaleToZeroMap.Reset()
 	ops.nodePortAddrByPort = map[nodePortAddrKey][]netip.Addr{}
 
 	// Restore backend IDs
@@ -568,6 +573,10 @@ func (ops *BPFOps) deleteFrontend(fe *loadbalancer.Frontend) error {
 	}
 	feState.sourceRanges = nil
 
+	if err := ops.scaleToZeroMap.Untrack(feID); err != nil {
+		return err
+	}
+
 	// Cleanup any wildcard entry this frontend owns. The current frontend
 	// properties may no longer qualify for creating one.
 	if err := ops.deleteWildcard(fe, feID); err != nil {
@@ -822,6 +831,27 @@ func (ops *BPFOps) pruneSourceRanges() error {
 	return nil
 }
 
+func (ops *BPFOps) pruneScaleToZero() error {
+	toDelete := []loadbalancer.ServiceID{}
+	cb := func(id loadbalancer.ServiceID, _ uint64) {
+		if _, tracked := ops.scaleToZeroMap.Resolve(id); !tracked {
+			ops.log.Debug("pruneScaleToZero: enqueing for deletion", logfields.ID, id)
+			toDelete = append(toDelete, id)
+		}
+	}
+	err := ops.scaleToZeroMap.Dump(cb)
+	if err != nil {
+		return err
+	}
+	for _, id := range toDelete {
+		err := ops.scaleToZeroMap.Untrack(id)
+		if err != nil {
+			ops.log.Warn("Failed to delete from scale-to-zero map", logfields.Error, err)
+		}
+	}
+	return nil
+}
+
 func (ops *BPFOps) pruneMaglev() error {
 	type outerKeyWithIPVersion struct {
 		maps.MaglevOuterKey
@@ -869,6 +899,7 @@ func (ops *BPFOps) Prune(_ context.Context, _ statedb.ReadTxn, _ iter.Seq2[*load
 		ops.pruneBackendMaps(),
 		ops.pruneRevNat(),
 		ops.pruneSourceRanges(),
+		ops.pruneScaleToZero(),
 		ops.pruneMaglev(),
 	)
 }
@@ -1066,6 +1097,11 @@ func (ops *BPFOps) updateFrontend(fe *loadbalancer.Frontend, isLocalAddr func(ne
 		forwardingMode = svc.ForwardingMode
 	}
 
+	l7LoadBalancer := svc.ProxyRedirects.Redirects(fe.ServicePort)
+
+	// Envoy owns backend selection for L7 services.
+	scaleToZero := ops.cfg.EnableScaleToZero && svc.GetScaleToZero() && !l7LoadBalancer
+
 	masterFlagParams := &loadbalancer.SvcFlagParam{
 		SvcType:          svcType,
 		SvcNatPolicy:     svc.NatPolicy,
@@ -1076,7 +1112,7 @@ func (ops *BPFOps) updateFrontend(fe *loadbalancer.Frontend, isLocalAddr func(ne
 		IsRoutable:       isRoutable,
 		CheckSourceRange: checkSourceRange,
 		SourceRangeDeny:  checkSourceRange && fe.SourceRangesPolicy == loadbalancer.SVCSourceRangesPolicyDeny,
-		L7LoadBalancer:   svc.ProxyRedirects.Redirects(fe.ServicePort),
+		L7LoadBalancer:   l7LoadBalancer,
 		LoopbackHostport: svc.LoopbackHostPort || proxyDelegation != loadbalancer.SVCProxyDelegationNone,
 		Quarantined:      false,
 	}
@@ -1317,6 +1353,14 @@ func (ops *BPFOps) updateFrontend(fe *loadbalancer.Frontend, isLocalAddr func(ne
 		}
 
 		sourceRanges.Delete(cidr)
+	}
+
+	if scaleToZero {
+		if err := ops.scaleToZeroMap.Track(feID, fe.ServiceName); err != nil {
+			return err
+		}
+	} else if err := ops.scaleToZeroMap.Untrack(feID); err != nil {
+		return err
 	}
 
 	// Update RevNat
