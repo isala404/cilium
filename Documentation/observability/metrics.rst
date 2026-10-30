@@ -567,6 +567,19 @@ Name                                           Labels                          D
 ``loadbalancer_id_mappings_pending_restore``   ``type``                        Enabled     Number of loadbalancer address-to-ID mappings pending restoration
 ============================================== =============================== =========== ===================================================================
 
+Scale-to-zero
+~~~~~~~~~~~~~
+
+========================================== ========================== ======================== ====================================================================================================
+Name                                       Labels                     Default                  Description
+========================================== ========================== ======================== ====================================================================================================
+``scale_to_zero_service_demand``           ``namespace``, ``name``    Enabled with feature     1 while a service has received a recent connection demand signal
+========================================== ========================== ======================== ====================================================================================================
+
+The full metric name is ``cilium_scale_to_zero_service_demand``. It is exported when ``--enable-scale-to-zero`` is enabled and the Service opts in with ``service.cilium.io/scale-to-zero: "true"``. The labels identify the Kubernetes Service. Signals are rate limited to once per service ID every 30 seconds. A signal keeps demand at 1 for ``--scale-to-zero-idle-timeout`` (default: five minutes; minimum: 30 seconds). The series is absent when the idle window expires.
+
+An autoscaler must aggregate across agents and treat an absent series as zero. For example, ``max(cilium_scale_to_zero_service_demand{namespace="default",name="echo"}) or vector(0)`` reports whether any agent has recent demand for that Service. This is a binary wake-up hint, not a request rate or connection count. Traffic over an established connection does not refresh TCP demand; applications that need to protect long-lived requests should supply an additional application activity metric. L7 proxy services are excluded, and host-network clients retain the immediate rejection when a Service has no backends.
+
 Cluster health
 ~~~~~~~~~~~~~~
 
