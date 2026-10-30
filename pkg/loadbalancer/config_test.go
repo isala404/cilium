@@ -11,6 +11,7 @@ import (
 
 	"github.com/cilium/cilium/pkg/kpr"
 	"github.com/cilium/cilium/pkg/option"
+	"github.com/cilium/cilium/pkg/time"
 )
 
 func TestNewConfig_NodePortRange(t *testing.T) {
@@ -182,6 +183,25 @@ func TestNewConfig_NodePortNATRangeExt(t *testing.T) {
 				assert.Equal(t, tt.want.wantMin, cfg.NodePortMinNATExt, "ext min mismatch")
 				assert.Equal(t, tt.want.wantMax, cfg.NodePortMaxNATExt, "ext max mismatch")
 			}
+		})
+	}
+}
+
+func TestNewConfig_ScaleToZeroIdleTimeout(t *testing.T) {
+	for _, timeout := range []time.Duration{-time.Second, 0, 29 * time.Second, 30 * time.Second, 5 * time.Minute} {
+		t.Run(timeout.String(), func(t *testing.T) {
+			cfg := DefaultUserConfig
+			cfg.EnableScaleToZero = true
+			cfg.ScaleToZeroIdleTimeout = timeout
+			_, err := NewConfig(hivetest.Logger(t), cfg, &option.DaemonConfig{}, kpr.KPRConfig{})
+			if timeout < 30*time.Second {
+				assert.ErrorContains(t, err, "must be at least 30s")
+			} else {
+				assert.NoError(t, err)
+			}
+			cfg.EnableScaleToZero = false
+			_, err = NewConfig(hivetest.Logger(t), cfg, &option.DaemonConfig{}, kpr.KPRConfig{})
+			assert.NoError(t, err)
 		})
 	}
 }
