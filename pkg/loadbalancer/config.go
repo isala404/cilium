@@ -97,6 +97,14 @@ const (
 	// EnableWildcardEntries controls whether the load balancer datapath should
 	// program wildcard service entries into the BPF datapath.
 	EnableWildcardEntries = "bpf-lb-enable-wildcard-entries"
+
+	// EnableScaleToZeroName is the flag name for enabling scale-to-zero
+	// support in the datapath.
+	EnableScaleToZeroName = "enable-scale-to-zero"
+
+	// ScaleToZeroDemandDurationName is the flag name for how long a service
+	// stays reported as in demand after a wake signal from the datapath.
+	ScaleToZeroDemandDurationName = "scale-to-zero-demand-duration"
 )
 
 // Configuration option defaults
@@ -252,6 +260,15 @@ type UserConfig struct {
 	// EnableWildcardEntries controls whether the load balancer datapath should
 	// program wildcard service entries into the BPF datapath.
 	EnableWildcardEntries bool `mapstructure:"bpf-lb-enable-wildcard-entries"`
+
+	// EnableScaleToZero enables holding connections to zero-backend services
+	// annotated with "service.cilium.io/scale-to-zero" and exporting demand
+	// via cilium_scale_to_zero_service_demand.
+	EnableScaleToZero bool `mapstructure:"enable-scale-to-zero"`
+
+	// ScaleToZeroDemandDuration is how long a service stays reported as in
+	// demand after a wake signal from the datapath.
+	ScaleToZeroDemandDuration time.Duration `mapstructure:"scale-to-zero-demand-duration"`
 }
 
 // ConfigCell provides the [Config] and [ExternalConfig] configurations.
@@ -389,6 +406,10 @@ func (def UserConfig) Flags(flags *pflag.FlagSet) {
 
 	flags.Bool(EnableWildcardEntries, def.EnableWildcardEntries, "Enable service load balancer wildcard entries.")
 	flags.MarkHidden(EnableWildcardEntries)
+
+	flags.Bool(EnableScaleToZeroName, def.EnableScaleToZero, "Enable holding connections to backend-less services annotated with \"service.cilium.io/scale-to-zero\"")
+
+	flags.Duration(ScaleToZeroDemandDurationName, def.ScaleToZeroDemandDuration, "Duration a scale-to-zero service is reported as in demand after a wake signal")
 }
 
 // parsePortRange parses a "min,max" port range.
@@ -531,6 +552,10 @@ func NewConfig(log *slog.Logger, userConfig UserConfig, dcfg *option.DaemonConfi
 		return Config{}, fmt.Errorf("Invalid value for --%s: %s", LoadBalancerDSRDispatchName, cfg.DSRDispatch)
 	}
 
+	if cfg.EnableScaleToZero && cfg.ScaleToZeroDemandDuration <= 30*time.Second {
+		return Config{}, fmt.Errorf("--%s must be greater than 30s to cover the datapath signal interval, got %s", ScaleToZeroDemandDurationName, cfg.ScaleToZeroDemandDuration)
+	}
+
 	return
 }
 
@@ -575,6 +600,9 @@ var DefaultUserConfig = UserConfig{
 
 	// Enable service wildcard entries by default.
 	EnableWildcardEntries: true,
+
+	EnableScaleToZero:         false,
+	ScaleToZeroDemandDuration: 5 * time.Minute,
 }
 
 var DefaultConfig = Config{

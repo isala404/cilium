@@ -11,6 +11,7 @@ import (
 
 	"github.com/cilium/cilium/pkg/kpr"
 	"github.com/cilium/cilium/pkg/option"
+	"github.com/cilium/cilium/pkg/time"
 )
 
 func TestNewConfig_NodePortRange(t *testing.T) {
@@ -184,4 +185,23 @@ func TestNewConfig_NodePortNATRangeExt(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNewConfig_ScaleToZero(t *testing.T) {
+	log := hivetest.Logger(t)
+
+	ucfg := DefaultUserConfig
+	ucfg.EnableScaleToZero = true
+	ucfg.ScaleToZeroDemandDuration = 30 * time.Second
+	_, err := NewConfig(log, ucfg, &option.DaemonConfig{}, kpr.KPRConfig{})
+	assert.Error(t, err)
+
+	ucfg.ScaleToZeroDemandDuration = 31 * time.Second
+	_, err = NewConfig(log, ucfg, &option.DaemonConfig{}, kpr.KPRConfig{})
+	assert.NoError(t, err)
+
+	ucfg.EnableScaleToZero = false
+	ucfg.ScaleToZeroDemandDuration = 0
+	_, err = NewConfig(log, ucfg, &option.DaemonConfig{}, kpr.KPRConfig{})
+	assert.NoError(t, err)
 }

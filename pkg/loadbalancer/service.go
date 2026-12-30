@@ -161,6 +161,31 @@ func (svc *Service) GetSourceRangesPolicy() SVCSourceRangesPolicy {
 	return SVCSourceRangesPolicyAllow
 }
 
+func (svc *Service) GetScaleToZero() bool {
+	if value, ok := annotation.Get(svc, annotation.ServiceScaleToZero); ok {
+		return strings.ToLower(value) == "true"
+	}
+	return false
+}
+
+// ScaleToZeroKey identifies a datapath service entry within its IP family.
+type ScaleToZeroKey struct {
+	ID   ServiceID
+	IPv6 bool
+}
+
+// ScaleToZeroTracker maintains the set of datapath service entries opted into
+// scale-to-zero and resolves datapath wake signals back to service names.
+type ScaleToZeroTracker interface {
+	Track(key ScaleToZeroKey, name ServiceName) error
+	Untrack(key ScaleToZeroKey) error
+	Resolve(key ScaleToZeroKey) (ServiceName, bool)
+	IsServiceTracked(namespace, name string) bool
+	Reset()
+	Prune(keep func(ScaleToZeroKey) bool) error
+	Dump(fn func(key ScaleToZeroKey, lastWake uint64)) error
+}
+
 func (svc *Service) GetAnnotations() map[string]string {
 	return svc.Annotations
 }

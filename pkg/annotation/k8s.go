@@ -184,6 +184,14 @@ const (
 	//		use SNAT so that reply traffic comes back
 	ServiceForwardingMode = ServicePrefix + "/forwarding-mode"
 
+	// ServiceScaleToZero opts a service into scale-from-zero ("true"). While
+	// such a service has no backends, the datapath drops packets without an
+	// ICMP reject and emits a wake signal for an external autoscaler (which
+	// should pair this activation signal with a workload metric for scale-down).
+	// L7 load-balanced, LocalRedirect, and Local traffic-policy services are
+	// excluded. Wake signals fire before network policy enforcement.
+	ServiceScaleToZero = ServicePrefix + "/scale-to-zero"
+
 	// NoTrack / NoTrackAlias is the annotation name used to store the port and
 	// protocol that we should bypass kernel conntrack for a given pod. This
 	// applies for both TCP and UDP connection. Current use case is NodeLocalDNS.
