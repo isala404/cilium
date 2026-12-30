@@ -25,6 +25,7 @@ import (
 	cmtypes "github.com/cilium/cilium/pkg/clustermesh/types"
 	"github.com/cilium/cilium/pkg/container/set"
 	"github.com/cilium/cilium/pkg/datapath/tables"
+	"github.com/cilium/cilium/pkg/hive"
 	cilium_api_v2 "github.com/cilium/cilium/pkg/k8s/apis/cilium.io/v2"
 	cilium_api_v2alpha1 "github.com/cilium/cilium/pkg/k8s/apis/cilium.io/v2alpha1"
 	"github.com/cilium/cilium/pkg/lbipamconfig"
@@ -109,8 +110,9 @@ func newBPFReconciler(p reconciler.Params, jobs job.Registry, health cell.Health
 }
 
 type BPFOps struct {
-	LBMaps    maps.LBMaps
-	log       rateLimitingLogger
+	LBMaps      maps.LBMaps
+	scaleToZero loadbalancer.ScaleToZeroTracker
+	log         rateLimitingLogger
 	db        *statedb.DB
 	nodeAddrs statedb.Table[tables.NodeAddress]
 	frontends statedb.Table[*loadbalancer.Frontend]
@@ -177,6 +179,7 @@ type featureHistoryFlags uint8
 const (
 	frontendFeatureMaglev featureHistoryFlags = 1 << iota
 	frontendFeatureSessionAffinity
+	frontendFeatureScaleToZero
 )
 
 type frontendState struct {
@@ -236,6 +239,7 @@ type bpfOpsParams struct {
 	Config         loadbalancer.Config
 	ExternalConfig loadbalancer.ExternalConfig
 	LBMaps         maps.LBMaps
+	ScaleToZero    hive.Optional[loadbalancer.ScaleToZeroTracker] `optional:"true"`
 	Maglev         *maglev.Maglev
 	DB             *statedb.DB
 	NodeAddresses  statedb.Table[tables.NodeAddress]
@@ -250,13 +254,15 @@ const (
 )
 
 func newBPFOps(p bpfOpsParams) *BPFOps {
+	scaleToZero, _ := p.ScaleToZero.Get()
 	ops := &BPFOps{
-		cfg:       p.Config,
-		extCfg:    p.ExternalConfig,
-		maglev:    p.Maglev,
-		log:       newRateLimitingLogger(p.Log),
-		LBMaps:    p.LBMaps,
-		db:        p.DB,
+		cfg:         p.Config,
+		extCfg:      p.ExternalConfig,
+		maglev:      p.Maglev,
+		log:         newRateLimitingLogger(p.Log),
+		LBMaps:      p.LBMaps,
+		scaleToZero: scaleToZero,
+		db:          p.DB,
 		nodeAddrs: p.NodeAddresses,
 		frontends: p.Frontends,
 		metrics:   p.Metrics,
@@ -302,6 +308,9 @@ func (ops *BPFOps) ResetAndRestore() (err error) {
 
 	ops.backendStates = map[loadbalancer.L3n4Addr]backendState{}
 	ops.frontendStates = map[loadbalancer.L3n4Addr]*frontendState{}
+	if ops.scaleToZero != nil {
+		ops.scaleToZero.Reset()
+	}
 	ops.nodePortAddrByPort = map[nodePortAddrKey][]netip.Addr{}
 
 	// Restore backend IDs
@@ -683,6 +692,19 @@ func (ops *BPFOps) deleteFrontend(fe *loadbalancer.Frontend) error {
 	}
 	feState.sourceRanges.Clear()
 
+	if ops.scaleToZero != nil && feState.featureHistory&frontendFeatureScaleToZero != 0 {
+		usedByOtherOwner := ops.serviceIDAlloc.otherClaimedOwnerMatches(fe.Address, feID, func(owner loadbalancer.L3n4Addr) bool {
+			state := ops.frontendStates[owner]
+			return owner.IsIPv6() == fe.Address.IsIPv6() && state != nil && state.featureHistory&frontendFeatureScaleToZero != 0
+		})
+		if !usedByOtherOwner {
+			if err := ops.scaleToZero.Untrack(loadbalancer.ScaleToZeroKey{ID: feID, IPv6: fe.Address.IsIPv6()}); err != nil {
+				return err
+			}
+		}
+		feState.featureHistory &^= frontendFeatureScaleToZero
+	}
+
 	// Cleanup any wildcard entry this frontend owns. The current frontend
 	// properties may no longer qualify for creating one.
 	if err := ops.deleteWildcard(fe, feID); err != nil {
@@ -1035,6 +1057,14 @@ func (ops *BPFOps) Prune(_ context.Context, _ statedb.ReadTxn, _ iter.Seq2[*load
 	if svcErr == nil {
 		errs = append(errs, ops.pruneAffinityMatches())
 	}
+	if ops.scaleToZero != nil {
+		errs = append(errs, ops.scaleToZero.Prune(func(key loadbalancer.ScaleToZeroKey) bool {
+			return ops.serviceIDAlloc.claimedOwnerMatches(key.ID, func(owner loadbalancer.L3n4Addr) bool {
+				state := ops.frontendStates[owner]
+				return owner.IsIPv6() == key.IPv6 && state != nil && state.featureHistory&frontendFeatureScaleToZero != 0
+			})
+		}))
+	}
 	if err := errors.Join(errs...); err != nil {
 		return err
 	}
@@ -1299,6 +1329,17 @@ func (ops *BPFOps) updateFrontend(fe *loadbalancer.Frontend, isLocalAddr func(ne
 		feState.featureHistory |= frontendFeatureSessionAffinity
 	}
 
+	scaleToZero := ops.scaleToZero != nil &&
+		svc.GetScaleToZero() &&
+		!masterFlagParams.L7LoadBalancer &&
+		fe.RedirectTo == nil &&
+		proxyDelegation == loadbalancer.SVCProxyDelegationNone &&
+		!masterFlagParams.SvcExtLocal &&
+		!masterFlagParams.SvcIntLocal
+	if scaleToZero {
+		feState.featureHistory |= frontendFeatureScaleToZero
+	}
+
 	if err := ops.releaseBackends(feID, fe.Address, &feState.backendReferences, backendAddrs); err != nil {
 		return err
 	}
@@ -1484,6 +1525,26 @@ func (ops *BPFOps) updateFrontend(fe *loadbalancer.Frontend, isLocalAddr func(ne
 		}
 
 		sourceRanges.Remove(cidr)
+	}
+
+	if ops.scaleToZero != nil {
+		key := loadbalancer.ScaleToZeroKey{ID: feID, IPv6: fe.Address.IsIPv6()}
+		if scaleToZero {
+			if err := ops.scaleToZero.Track(key, fe.ServiceName); err != nil {
+				return err
+			}
+		} else if feState.featureHistory&frontendFeatureScaleToZero != 0 {
+			usedByOtherOwner := ops.serviceIDAlloc.otherClaimedOwnerMatches(fe.Address, feID, func(owner loadbalancer.L3n4Addr) bool {
+				state := ops.frontendStates[owner]
+				return owner.IsIPv6() == fe.Address.IsIPv6() && state != nil && state.featureHistory&frontendFeatureScaleToZero != 0
+			})
+			if !usedByOtherOwner {
+				if err := ops.scaleToZero.Untrack(key); err != nil {
+					return err
+				}
+			}
+			feState.featureHistory &^= frontendFeatureScaleToZero
+		}
 	}
 
 	// Update RevNat
