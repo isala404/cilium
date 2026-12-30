@@ -311,3 +311,14 @@ lb_v6_add_l7_service(const union v6addr *addr, __be16 port, __u8 proto,
 	memcpy(&revnat_value.address, addr, sizeof(*addr));
 	map_update_elem(&cilium_lb6_reverse_nat, &rev_nat_index, &revnat_value, BPF_ANY);
 }
+
+static __always_inline void
+lb_track_scale_to_zero(__u16 rev_nat_index, bool ipv6, __u64 last_wake)
+{
+	struct scale_to_zero_key key = {
+		.id = __bpf_ntohs(rev_nat_index),
+		.ipv6 = ipv6 ? 1 : 0,
+	};
+
+	map_update_elem(&cilium_scale_to_zero, &key, &last_wake, BPF_ANY);
+}

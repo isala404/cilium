@@ -545,6 +545,10 @@ enum DropReason {
     // be evaluated. Split from DROP_FRAG_NOT_FOUND to distinguish ambient
     // external fragments from in-cluster fragment-tracking bugs.
     DROP_FRAG_NOT_FOUND_WORLD = 207;
+    // Traffic reached a service opted into scale-to-zero while it has no
+    // backends. Dropped without an ICMP reply so the client retries once a
+    // backend is ready.
+    DROP_SERVICE_SCALED_TO_ZERO = 208;
 }
 
 enum TrafficDirection {

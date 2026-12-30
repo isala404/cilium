@@ -259,4 +259,6 @@ NODE_CONFIG(bool, enable_egress_gateway, "Enable egress gateway support")
 
 NODE_CONFIG(bool, enable_active_connection_tracking, "Enable active connection tracking")
 
+NODE_CONFIG(bool, enable_scale_to_zero, "Enable scale-to-zero support for backend-less services")
+
 NODE_CONFIG(bool, enable_tunnel_mode, "Enable tunnel mode, routing over some overlay network")

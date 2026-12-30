@@ -925,6 +925,14 @@ type RemoteEndpointInfo struct {
 	_   [1]byte
 }
 
+// ScaleToZeroKey is generated from the BPF C type scale_to_zero_key.
+type ScaleToZeroKey struct {
+	_    structs.HostLayout
+	ID   uint16
+	IPv6 uint8
+	Pad  uint8
+}
+
 // SkipLB4Key is generated from the BPF C type skip_lb4_key.
 type SkipLB4Key struct {
 	_           structs.HostLayout

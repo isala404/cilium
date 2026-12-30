@@ -16,6 +16,7 @@ struct {
 enum {
 	SIGNAL_NAT_FILL_UP = 0,
 	UNUSED,
+	SIGNAL_SCALE_FROM_ZERO,
 };
 
 enum {
@@ -29,6 +30,11 @@ struct signal_msg {
 		struct {
 			__u32 proto;
 		};
+		struct {
+			__u16 id;
+			__u8 ipv6;
+			__u8 pad;
+		} scale_from_zero;
 	};
 };
 
@@ -51,4 +57,20 @@ static __always_inline void send_signal_nat_fill_up(const struct __ctx_buff *ctx
 						    __u32 proto)
 {
 	SEND_SIGNAL(ctx, SIGNAL_NAT_FILL_UP, proto, proto);
+}
+
+static __always_inline long send_signal_scale_from_zero(const struct __ctx_buff *ctx,
+							__u16 id, __u8 ipv6)
+{
+	struct signal_msg msg = {
+		.signal_nr = SIGNAL_SCALE_FROM_ZERO,
+		.scale_from_zero = {
+			.id = id,
+			.ipv6 = ipv6,
+		},
+	};
+
+	return ctx_event_output((struct __ctx_buff *)ctx, &cilium_signals,
+				BPF_F_CURRENT_CPU, &msg,
+				sizeof(msg.signal_nr) + sizeof(msg.scale_from_zero));
 }

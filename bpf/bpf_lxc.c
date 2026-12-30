@@ -85,12 +85,17 @@ lxc_redirect_to_host(struct __ctx_buff *ctx, __u32 src_sec_identity,
  * in bpf_sock, so we must check for those via per packet LB as well.
  * Furthermore, since SCTP cannot be handled as part of bpf_sock, also
  * enable per-packet LB is SCTP is enabled.
+ * Scale-to-zero also relies on per-packet LB for connections punted
+ * untranslated by bpf_sock while a service has no backends; when it is the
+ * sole reason per-packet LB is active, non-tracked services skip translation.
  */
-#define ENABLE_PER_PACKET_LB (!CONFIG(socket_lb).enable_full || \
+#define BASE_PER_PACKET_LB (!CONFIG(socket_lb).enable_full || \
     CONFIG(socket_lb).hostns_only          || \
     CONFIG(enable_l7_lb)                   || \
     CONFIG(enable_sctp)                    || \
     ENABLE_CLUSTER_AWARE_ADDRESSING)
+
+#define ENABLE_PER_PACKET_LB (BASE_PER_PACKET_LB || CONFIG(enable_scale_to_zero))
 
 struct nodeport_nat_info {
 	union v6addr nat_addr;
@@ -165,7 +170,7 @@ static __always_inline int __per_packet_lb_svc_xlate_4(void *ctx, struct iphdr *
 
 	svc = lb4_lookup_service(&key, NODEPORT_ENABLED);
 
-	if (NODEPORT_ENABLED) {
+	if (NODEPORT_ENABLED && BASE_PER_PACKET_LB) {
 		struct nodeport_nat_info *nat_info = AUX(nodeport_nat_info);
 
 		if (!svc) {
@@ -191,6 +196,10 @@ static __always_inline int __per_packet_lb_svc_xlate_4(void *ctx, struct iphdr *
 
 	if (svc) {
 		const struct lb4_backend *backend;
+
+		if (!BASE_PER_PACKET_LB &&
+		    !scale_to_zero_is_tracked(svc->rev_nat_index, false))
+			goto skip_service_lookup;
 
 		if (CONFIG(enable_l7_lb)) {
 			if (lb4_svc_is_l7_loadbalancer(svc)) {
@@ -337,7 +346,7 @@ static __always_inline int __per_packet_lb_svc_xlate_6(void *ctx, struct ipv6hdr
 	 */
 	svc = lb6_lookup_service(&key, NODEPORT_ENABLED);
 
-	if (NODEPORT_ENABLED) {
+	if (NODEPORT_ENABLED && BASE_PER_PACKET_LB) {
 		struct nodeport_nat_info *nat_info = AUX(nodeport_nat_info);
 
 		if (!svc) {
@@ -363,6 +372,10 @@ static __always_inline int __per_packet_lb_svc_xlate_6(void *ctx, struct ipv6hdr
 
 	if (svc) {
 		const struct lb6_backend *backend;
+
+		if (!BASE_PER_PACKET_LB &&
+		    !scale_to_zero_is_tracked(svc->rev_nat_index, true))
+			goto skip_service_lookup;
 
 		if (CONFIG(enable_l7_lb)) {
 			if (lb6_svc_is_l7_loadbalancer(svc)) {

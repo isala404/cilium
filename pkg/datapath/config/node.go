@@ -224,6 +224,8 @@ func NodeConfig(lnc *Config) Node {
 
 	node.EnableActiveConnectionTracking = lnc.EnableActiveConnectionTracking
 
+	node.EnableScaleToZero = lnc.LBConfig.EnableScaleToZero
+
 	node.EnableTunnelMode = lnc.EnableTunnelMode
 
 	node.LBMaglevLUTSize = uint32(lnc.MaglevConfig.TableSize)

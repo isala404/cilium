@@ -72,6 +72,7 @@ func setBasePermutations(t *config.Node) {
 	t.EnableBandwidthManager = true
 	t.EnableEgressGateway = true
 	t.EnableActiveConnectionTracking = true
+	t.EnableScaleToZero = true
 	t.EnableTunnelMode = true
 }
 
@@ -115,6 +116,14 @@ func baseLXCPermutations() *loadPermutationBuilder {
 			}
 		}),
 		IncrementOrPermute(func(t *config.BPFLXC, v bool) { t.EnableLRP = v }),
+		Increment(func(t *config.BPFLXC, v bool) {
+			if v {
+				t.SocketLB.HostNSOnly = false
+				t.SocketLB.EnableFull = true
+				t.Node.EnableL7LB = false
+				t.Node.EnableSCTP = false
+			}
+		}),
 		Increment(func(t *config.BPFLXC, v bool) { setDebugOptions(&t.Node, v) }),
 		Permute(func(t *config.BPFLXC, v bool) { disableIPv4(&t.Node, v) }),
 	)
@@ -229,6 +238,12 @@ func baseSockPermutations() *loadPermutationBuilder {
 			}
 		}),
 		IncrementOrPermute(func(t *config.BPFSock, v bool) { t.EnableLRP = v }),
+		Increment(func(t *config.BPFSock, v bool) {
+			if v {
+				t.SocketLB.HostNSOnly = false
+				t.SocketLB.EnableFull = true
+			}
+		}),
 		Increment(func(t *config.BPFSock, v bool) { setDebugOptions(&t.Node, v) }),
 		Permute(func(t *config.BPFSock, v bool) { disableIPv4(&t.Node, v) }),
 	)

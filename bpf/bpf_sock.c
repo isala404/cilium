@@ -336,6 +336,12 @@ static __always_inline int __sock4_xlate_fwd(struct bpf_sock_addr *ctx,
 	if (!svc)
 		return -ENXIO;
 	if (svc->count == 0 && !lb4_svc_is_l7_loadbalancer(svc)) {
+		if (CONFIG(enable_scale_to_zero) && !in_hostns &&
+		    !lb4_svc_is_l7_punt_proxy(svc) &&
+		    !(CONFIG(enable_lrp) && lb4_svc_is_localredirect(svc)) &&
+		    !sock4_skip_xlate(svc, dst_ip) &&
+		    scale_to_zero_is_tracked(svc->rev_nat_index, false))
+			return -ENXIO;
 		/* Drop packet when service has no endpoints when this flag is enabled (default) */
 		if (CONFIG(enable_no_service_endpoints_routable))
 			return -EHOSTUNREACH;
@@ -1072,6 +1078,12 @@ static __always_inline int __sock6_xlate_fwd(struct bpf_sock_addr *ctx,
 	if (!svc)
 		return sock6_xlate_v4_in_v6(ctx, udp_only, is_connect);
 	if (svc->count == 0 && !lb6_svc_is_l7_loadbalancer(svc)) {
+		if (CONFIG(enable_scale_to_zero) && !in_hostns &&
+		    !lb6_svc_is_l7_punt_proxy(svc) &&
+		    !(CONFIG(enable_lrp) && lb6_svc_is_localredirect(svc)) &&
+		    !sock6_skip_xlate(svc, &dst_ip) &&
+		    scale_to_zero_is_tracked(svc->rev_nat_index, true))
+			return -ENXIO;
 		/* Drop packet when service has no endpoints when this flag is enabled (default) */
 		if (CONFIG(enable_no_service_endpoints_routable))
 			return -EHOSTUNREACH;

@@ -14,6 +14,7 @@
 #include "identity.h"
 #include "nat_46x64.h"
 #include "ratelimit.h"
+#include "scale_to_zero.h"
 
 #ifndef SKIP_CALLS_MAP
 #include "drop.h"
@@ -1568,6 +1569,8 @@ static __always_inline int lb6_local(const void *map, struct __ctx_buff *ctx,
 
 no_service:
 	ret = DROP_NO_SERVICE;
+	if (svc->count == 0 && scale_to_zero_wake(ctx, svc->rev_nat_index, true))
+		ret = DROP_SERVICE_SCALED_TO_ZERO;
 drop_err:
 	tuple->flags = flags;
 	return ret;
@@ -2384,6 +2387,8 @@ static __always_inline int lb4_local(const void *map, struct __ctx_buff *ctx,
 
 no_service:
 	ret = DROP_NO_SERVICE;
+	if (svc->count == 0 && scale_to_zero_wake(ctx, svc->rev_nat_index, false))
+		ret = DROP_SERVICE_SCALED_TO_ZERO;
 drop_err:
 	tuple->flags = flags;
 	return ret;
