@@ -1,0 +1,114 @@
+#! --enable-scale-to-zero=true
+
+[privileged] stop
+
+db/insert node-addresses node-address.yaml
+hive/start
+k8s/add svc-opted-in.yaml svc-regular.yaml svc-local-tp.yaml
+test/init-wait
+
+# Only the opted-in Cluster-policy service's frontends (ClusterIP + NodePort surrogate + expanded node address) are tracked.
+# Regular and externalTrafficPolicy=Local services are excluded.
+lb/scale-to-zero-dump tracked.actual
+* cmp tracked-three.expected tracked.actual
+
+# Removing the annotation untracks all frontends of the service.
+k8s/update svc-opted-out.yaml
+lb/scale-to-zero-dump empty.actual
+* cmp empty.expected empty.actual
+
+# Re-enabling tracks them again, then simulate restart where the service is deleted while the agent is down.
+k8s/update svc-opted-in.yaml
+lb/scale-to-zero-dump tracked.actual
+* cmp tracked-three.expected tracked.actual
+
+hive/stop
+k8s/delete svc-opted-in.yaml
+hive/recreate --lb-test-fault-probability=0.0
+
+# Retained entries remain visible until startup pruning runs.
+lb/scale-to-zero-dump retained.actual
+cmp tracked-three.expected retained.actual
+
+db/insert node-addresses node-address.yaml
+hive/start
+test/init-wait
+
+# Startup pruning removes the orphaned entries.
+lb/scale-to-zero-dump pruned.actual
+* cmp empty.expected pruned.actual
+
+hive/stop
+
+#####
+
+-- node-address.yaml --
+addr: 1.1.1.1
+nodeport: true
+primary: true
+devicename: test
+-- svc-opted-in.yaml --
+apiVersion: v1
+kind: Service
+metadata:
+  name: cold
+  namespace: test
+  annotations:
+    service.cilium.io/scale-to-zero: "true"
+spec:
+  type: NodePort
+  clusterIP: 10.96.1.1
+  ports:
+    - name: http
+      port: 80
+      nodePort: 30080
+      protocol: TCP
+-- svc-opted-out.yaml --
+apiVersion: v1
+kind: Service
+metadata:
+  name: cold
+  namespace: test
+spec:
+  type: NodePort
+  clusterIP: 10.96.1.1
+  ports:
+    - name: http
+      port: 80
+      nodePort: 30080
+      protocol: TCP
+-- svc-regular.yaml --
+apiVersion: v1
+kind: Service
+metadata:
+  name: regular
+  namespace: test
+spec:
+  type: ClusterIP
+  clusterIP: 10.96.1.2
+  ports:
+    - name: http
+      port: 80
+      protocol: TCP
+-- svc-local-tp.yaml --
+apiVersion: v1
+kind: Service
+metadata:
+  name: localtp
+  namespace: test
+  annotations:
+    service.cilium.io/scale-to-zero: "true"
+spec:
+  type: NodePort
+  externalTrafficPolicy: Local
+  clusterIP: 10.96.1.3
+  ports:
+    - name: http
+      port: 80
+      nodePort: 30081
+      protocol: TCP
+-- tracked-three.expected --
+SCALETOZERO: FAMILY=v4 NAME=test/cold
+SCALETOZERO: FAMILY=v4 NAME=test/cold
+SCALETOZERO: FAMILY=v4 NAME=test/cold
+-- empty.expected --

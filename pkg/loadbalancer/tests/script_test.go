@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	daemonk8s "github.com/cilium/cilium/daemon/k8s"
+	"github.com/cilium/cilium/pkg/bpf"
 	cmtypes "github.com/cilium/cilium/pkg/clustermesh/types"
 	"github.com/cilium/cilium/pkg/datapath/tables"
 	envoyCfg "github.com/cilium/cilium/pkg/envoy/config"
@@ -52,6 +53,7 @@ import (
 	nodeTypes "github.com/cilium/cilium/pkg/node/types"
 	"github.com/cilium/cilium/pkg/nodeipamconfig"
 	"github.com/cilium/cilium/pkg/option"
+	"github.com/cilium/cilium/pkg/scaletozero"
 	"github.com/cilium/cilium/pkg/source"
 	"github.com/cilium/cilium/pkg/testutils"
 	"github.com/cilium/cilium/pkg/time"
@@ -145,14 +147,16 @@ type scriptRuntime struct {
 	baseArgs []string
 	workDir  string
 
-	client *k8sClient.FakeClientset
-	lbMaps lbmaps.LBMaps
+	client      *k8sClient.FakeClientset
+	lbMaps      lbmaps.LBMaps
+	scaleToZero loadbalancer.ScaleToZeroTracker
 }
 
 func (rt *scriptRuntime) newHive(extraArgs []string) (*hive.Hive, map[string]script.Cmd, error) {
 	var (
-		client *k8sClient.FakeClientset
-		lbMaps lbmaps.LBMaps
+		client      *k8sClient.FakeClientset
+		lbMaps      lbmaps.LBMaps
+		scaleToZero loadbalancer.ScaleToZeroTracker
 	)
 
 	app := cell.Group(
@@ -188,12 +192,14 @@ func (rt *scriptRuntime) newHive(extraArgs []string) (*hive.Hive, map[string]scr
 				return uhive.NewScriptCmds(testCommands{w, lns, ops, waitFn}.cmds())
 			},
 		),
-		cell.Invoke(func(c *k8sClient.FakeClientset, m lbmaps.LBMaps) {
+		cell.Invoke(func(c *k8sClient.FakeClientset, m lbmaps.LBMaps, s bpf.MaybeMap[loadbalancer.ScaleToZeroTracker]) {
 			client = c
 			lbMaps = m
+			scaleToZero, _ = s.Get()
 		}),
 
 		lbcell.Cell,
+		scaletozero.TrackerCell,
 	)
 
 	// A new FakeClientCell and LB maps implementation would normally be constructed
@@ -209,6 +215,14 @@ func (rt *scriptRuntime) newHive(extraArgs []string) (*hive.Hive, map[string]scr
 	if rt.lbMaps != nil {
 		app = cell.Decorate(
 			func(lbmaps.LBMaps) lbmaps.LBMaps { return rt.lbMaps },
+			app,
+		)
+	}
+	if rt.scaleToZero != nil {
+		app = cell.Decorate(
+			func(hive.Optional[loadbalancer.ScaleToZeroTracker]) hive.Optional[loadbalancer.ScaleToZeroTracker] {
+				return hive.Some(rt.scaleToZero)
+			},
 			app,
 		)
 	}
@@ -256,6 +270,9 @@ func (rt *scriptRuntime) newHive(extraArgs []string) (*hive.Hive, map[string]scr
 	}
 	if rt.lbMaps == nil {
 		rt.lbMaps = lbMaps
+	}
+	if rt.scaleToZero == nil {
+		rt.scaleToZero = scaleToZero
 	}
 
 	// Always direct Kubernetes commands to the client retained across Hive

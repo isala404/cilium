@@ -116,6 +116,7 @@ cilium-agent hive dot-graph [flags]
       --enable-policy-secrets-sync[=true|false]                   Enables Envoy secret sync for Secrets used in CiliumNetworkPolicy and CiliumClusterwideNetworkPolicy
       --enable-qos[=true|false]                                   Enable the QoS API and the CiliumQoSMechanism, CiliumQoSClass and CiliumQoSPolicy CRDs
       --enable-route-mtu-for-cni-chaining[=true|false]            Enable route MTU for pod netns when CNI chaining is used
+      --enable-scale-to-zero[=true|false]                         Enable holding connections to backend-less services annotated with "service.cilium.io/scale-to-zero"
       --enable-service-topology[=true|false]                      Enable support for service topology aware hints
       --enable-standalone-dns-proxy[=true|false]                  Enables standalone DNS proxy
       --enable-well-known-identities[=true|false]                 Enable well-known identities for known Kubernetes components (default true)
@@ -278,6 +279,7 @@ cilium-agent hive dot-graph [flags]
       --proxy-xff-num-trusted-hops-ingress uint32                 Number of trusted hops regarding the x-forwarded-for and related HTTP headers for the ingress L7 policy enforcement Envoy listeners.
       --read-cni-conf string                                      CNI configuration file to use as a source for --write-cni-conf-when-ready. If not supplied, a suitable one will be generated.
       --restored-proxy-ports-age-limit uint                       Time after which a restored proxy ports file is considered stale (in minutes) (default 15)
+      --scale-to-zero-demand-duration duration                    Duration a scale-to-zero service is reported as in demand after a wake signal (default 5m0s)
       --shell-sock-path string                                    Path to the shell UNIX socket (default "/var/run/cilium/shell.sock")
       --standalone-dns-proxy-server-port int                      Global port on which the gRPC server for standalone DNS proxy should listen (default 10095)
       --static-cnp-path string                                    Directory path to watch and load static cilium network policy yaml files.

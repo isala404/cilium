@@ -189,6 +189,7 @@ cilium-agent [flags]
       --enable-qos[=true|false]                                              Enable the QoS API and the CiliumQoSMechanism, CiliumQoSClass and CiliumQoSPolicy CRDs
       --enable-remote-node-masquerade[=true|false]                           Masquerade packets from endpoints leaving the host destined to a remote node's ExternalIP when using BPF masquerading mode (default true)
       --enable-route-mtu-for-cni-chaining[=true|false]                       Enable route MTU for pod netns when CNI chaining is used
+      --enable-scale-to-zero[=true|false]                                    Enable holding connections to backend-less services annotated with "service.cilium.io/scale-to-zero"
       --enable-sctp[=true|false]                                             Enable SCTP support (beta)
       --enable-service-topology[=true|false]                                 Enable support for service topology aware hints
       --enable-standalone-dns-proxy[=true|false]                             Enables standalone DNS proxy
@@ -418,6 +419,7 @@ cilium-agent [flags]
       --restored-proxy-ports-age-limit uint                                  Time after which a restored proxy ports file is considered stale (in minutes) (default 15)
       --route-metric int                                                     Overwrite the metric used by cilium when adding routes to its 'cilium_host' device
       --routing-mode string                                                  Routing mode ("native" or "tunnel") (default "tunnel")
+      --scale-to-zero-demand-duration duration                               Duration a scale-to-zero service is reported as in demand after a wake signal (default 5m0s)
       --service-no-backend-response string                                   Response to traffic for a service without backends (default "reject")
       --shell-sock-path string                                               Path to the shell UNIX socket (default "/var/run/cilium/shell.sock")
       --socket-path string                                                   Sets daemon's socket path to listen for connections (default "/var/run/cilium/cilium.sock")
